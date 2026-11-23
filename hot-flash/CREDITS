@@ -1,0 +1,11 @@
+Hot Flash — asset sources and licences
+
+Artwork      All characters, creatures, props and backgrounds drawn procedurally in code (toon.js, chars.js, worlds.js, main.js).
+Engine       toon.js and parts of music/score.py and mix.py are adapted from the Lemo-Opuscar library
+             (https://github.com/lemomo-ai/lemo-opuscar), code under the MIT License. Films made with the library belong to their maker.
+Music        Original score, synthesized in code (music/score.py, numpy). No samples.
+Sound FX     Synthesized in code (mix.py, plus core/audio/sfx.py from Lemo-Opuscar, MIT). No samples.
+Voices       Kokoro TTS v1.0 (kokoro-onnx), Apache-2.0. Voices af_heart (Loretta) and af_alloy (Neecy). Synthetic voices, not real people.
+Speech check faster-whisper with the Whisper base.en model (MIT), used only to verify the dialogue; nothing of it is in the film.
+Fonts        Baloo 2 (Ek Type), VT323 (Peter Hull), Lilita One (Juan Montoreano). Google Fonts, SIL Open Font License 1.1.
+Style        Inspired by adult-swim-era sci-fi sitcom cartoons. No characters, names, catchphrases, logos or props from any existing show are used.

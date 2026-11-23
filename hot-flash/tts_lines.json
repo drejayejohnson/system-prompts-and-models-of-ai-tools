@@ -1,0 +1,116 @@
+[
+{
+"id": "l1",
+"text": "Neecy. Is it hot out here, or is it just me?",
+"voice": "af_heart",
+"speed": 1.06
+},
+{
+"id": "n1",
+"text": "It's you, baby. It's been you since April.",
+"voice": "af_alloy",
+"speed": 0.86
+},
+{
+"id": "l2",
+"text": "What is that?!",
+"voice": "af_heart",
+"speed": 1.12
+},
+{
+"id": "n2",
+"text": "Hot flash. Yours opens doors. Mine just ruins blouses.",
+"voice": "af_alloy",
+"speed": 0.88
+},
+{
+"id": "l3",
+"text": "Oh no. It's hotter here!",
+"voice": "af_heart",
+"speed": 1.14
+},
+{
+"id": "n3",
+"text": "Feels like a Tuesday.",
+"voice": "af_alloy",
+"speed": 0.84
+},
+{
+"id": "l4",
+"text": "Oh. Finally. Cold.",
+"voice": "af_heart",
+"speed": 0.95
+},
+{
+"id": "l5",
+"text": "Now I'm freezing and sweating. How am I both?",
+"voice": "af_heart",
+"speed": 1.12
+},
+{
+"id": "n4",
+"text": "Night sweats, baby. The club meets at three A M.",
+"voice": "af_alloy",
+"speed": 0.86
+},
+{
+"id": "l6",
+"text": "Why did we come in here?",
+"voice": "af_heart",
+"speed": 0.95
+},
+{
+"id": "n5",
+"text": "I was gonna ask you.",
+"voice": "af_alloy",
+"speed": 0.86
+},
+{
+"id": "l7a",
+"text": "I love you.",
+"voice": "af_heart",
+"speed": 1.0
+},
+{
+"id": "l7b",
+"text": "I'm so mad at you!",
+"voice": "af_heart",
+"speed": 1.12
+},
+{
+"id": "l7c",
+"text": "You want a sandwich?",
+"voice": "af_heart",
+"speed": 1.05
+},
+{
+"id": "n6",
+"text": "Three moods, one sentence. You're doing great.",
+"voice": "af_alloy",
+"speed": 0.88
+},
+{
+"id": "l8",
+"text": "Does it ever stop?",
+"voice": "af_heart",
+"speed": 0.95
+},
+{
+"id": "n7",
+"text": "Not really. You just get better company.",
+"voice": "af_alloy",
+"speed": 0.84
+},
+{
+"id": "l9",
+"text": "Neecy, is it hot out here, or is it",
+"voice": "af_heart",
+"speed": 1.1
+},
+{
+"id": "n8",
+"text": "It's you.",
+"voice": "af_alloy",
+"speed": 0.84
+}
+]

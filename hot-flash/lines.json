@@ -1,0 +1,150 @@
+[
+ {
+  "id": "l1",
+  "who": "LORETTA",
+  "text": "Neecy. Is it hot out here, or is it just me?",
+  "voice": "af_heart",
+  "speed": 1.06,
+  "asr": "Nissi, is it hot out here or is it just me?"
+ },
+ {
+  "id": "n1",
+  "who": "NEECY",
+  "text": "It's you, baby. It's been you since April.",
+  "voice": "af_alloy",
+  "speed": 0.86
+ },
+ {
+  "id": "l2",
+  "who": "LORETTA",
+  "text": "What is THAT?!",
+  "tts": "What is that?!",
+  "voice": "af_heart",
+  "speed": 1.12
+ },
+ {
+  "id": "n2",
+  "who": "NEECY",
+  "text": "Hot flash. Yours opens doors. Mine just ruins blouses.",
+  "voice": "af_alloy",
+  "speed": 0.88
+ },
+ {
+  "id": "l3",
+  "who": "LORETTA",
+  "text": "Oh no. It's HOTTER here!",
+  "tts": "Oh no. It's hotter here!",
+  "voice": "af_heart",
+  "speed": 1.14
+ },
+ {
+  "id": "n3",
+  "who": "NEECY",
+  "text": "It feels like a Tuesday.",
+  "voice": "af_alloy",
+  "speed": 0.9
+ },
+ {
+  "id": "l4",
+  "who": "LORETTA",
+  "text": "Ohhh. Finally. Cold.",
+  "tts": "Oh. Finally. Cold.",
+  "voice": "af_heart",
+  "speed": 0.95,
+  "asr": "Oh finally cold"
+ },
+ {
+  "id": "l5",
+  "who": "LORETTA",
+  "text": "Now I'm freezing AND sweating. How am I both?",
+  "tts": "Now I'm freezing and sweating. How am I both?",
+  "voice": "af_heart",
+  "speed": 1.12
+ },
+ {
+  "id": "n4",
+  "who": "NEECY",
+  "text": "Night sweats, baby. The club meets at 3 a.m.",
+  "tts": "Night sweats, baby. The club meets at three A M.",
+  "voice": "af_alloy",
+  "speed": 0.86,
+  "asr": "Night sweats, baby. The club meets at 3 a.m."
+ },
+ {
+  "id": "l6",
+  "who": "LORETTA",
+  "text": "...Why did we come in here?",
+  "tts": "Why did we come in here?",
+  "voice": "af_heart",
+  "speed": 0.95
+ },
+ {
+  "id": "n5",
+  "who": "NEECY",
+  "text": "I was gonna ask you.",
+  "tts": "I was gonna ask you.",
+  "voice": "af_alloy",
+  "speed": 0.86
+ },
+ {
+  "id": "l7a",
+  "who": "LORETTA",
+  "text": "I love you.",
+  "voice": "af_heart",
+  "speed": 1.0
+ },
+ {
+  "id": "l7b",
+  "who": "LORETTA",
+  "text": "I'm so MAD at you.",
+  "tts": "I'm so mad at you!",
+  "voice": "af_heart",
+  "speed": 1.12
+ },
+ {
+  "id": "l7c",
+  "who": "LORETTA",
+  "text": "You want a sandwich?",
+  "voice": "af_heart",
+  "speed": 1.05
+ },
+ {
+  "id": "n6",
+  "who": "NEECY",
+  "text": "Three moods, one sentence. You're doing great.",
+  "voice": "af_alloy",
+  "speed": 0.88,
+  "asr": "3 moods, 1 sentence. You're doing great."
+ },
+ {
+  "id": "l8",
+  "who": "LORETTA",
+  "text": "Does it ever stop?",
+  "voice": "af_heart",
+  "speed": 0.95
+ },
+ {
+  "id": "n7",
+  "who": "NEECY",
+  "text": "Not really. You just get better company.",
+  "voice": "af_alloy",
+  "speed": 0.84
+ },
+ {
+  "id": "l9",
+  "who": "LORETTA",
+  "text": "Neecy, is it hot out\u2014",
+  "tts": "Neecy, is it hot out here, or is it",
+  "voice": "af_heart",
+  "speed": 1.1,
+  "cut": 1.25,
+  "asr": "Nissi, is it hot out"
+ },
+ {
+  "id": "n8",
+  "who": "NEECY",
+  "text": "Baby. It's you.",
+  "voice": "af_alloy",
+  "speed": 0.86
+ }
+]
