@@ -1,0 +1,9 @@
+# yt-dlp is deliberately unpinned: sites change weekly and only the newest
+# release keeps working. The [default] extra pulls in yt-dlp-ejs, which
+# YouTube extraction requires.
+yt-dlp[default]
+# Must match BGUTIL_VERSION in the Dockerfile.
+bgutil-ytdlp-pot-provider==2.0.2
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+httpx>=0.27,<1
