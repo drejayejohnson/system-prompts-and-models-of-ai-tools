@@ -1,45 +1,35 @@
-import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { currentUserId, findOwnedProject } from "@/lib/authz";
+import { softDeleteProject } from "@/lib/cleanup";
+import { json, notFound, unauthorized } from "@/lib/http";
 
-async function getAuthorizedProject(projectId: string, userId: string) {
-  return prisma.project.findFirst({
-    where: { id: projectId, userId },
-  });
-}
+type Ctx = { params: Promise<{ projectId: string }> };
 
-export async function GET(
-  _req: NextRequest,
-  { params }: { params: { projectId: string } }
-) {
-  const session = await auth();
-  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+export async function GET(_req: Request, { params }: Ctx) {
+  const userId = await currentUserId();
+  if (!userId) return unauthorized();
+  const { projectId } = await params;
+  const owned = await findOwnedProject(projectId, userId);
+  if (!owned) return notFound();
 
-  const project = await prisma.project.findFirst({
-    where: { id: params.projectId, userId: session.user.id },
+  const project = await prisma.project.findUnique({
+    where: { id: owned.id },
     include: {
-      clips: { include: { transcript: { select: { id: true, plainText: true, language: true } } } },
-      roughCuts: { orderBy: { version: "desc" }, take: 1 },
+      clips: { orderBy: { createdAt: "asc" }, include: { originalAsset: { select: { filename: true, sizeBytes: true } } } },
       chatMessages: { orderBy: { createdAt: "asc" } },
     },
   });
-
-  if (!project) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  return NextResponse.json(project);
+  return json(project);
 }
 
-export async function DELETE(
-  _req: NextRequest,
-  { params }: { params: { projectId: string } }
-) {
-  const session = await auth();
-  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+/** Soft delete. Media and rows are purged later, after the grace period. */
+export async function DELETE(_req: Request, { params }: Ctx) {
+  const userId = await currentUserId();
+  if (!userId) return unauthorized();
+  const { projectId } = await params;
+  const owned = await findOwnedProject(projectId, userId);
+  if (!owned) return notFound();
 
-  const project = await getAuthorizedProject(params.projectId, session.user.id);
-  if (!project) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  await prisma.project.delete({ where: { id: params.projectId } });
-
-  return NextResponse.json({ ok: true });
+  const project = await softDeleteProject(owned.id);
+  return json({ ok: true, purgeAfter: project.purgeAfter });
 }

@@ -1,3 +1,13 @@
+// Sidekick AE V1 schema.
+//
+// Conventions:
+// - UUID primary keys everywhere.
+// - Frames are the canonical edit unit. Seconds/Decimal columns are for display only.
+// - Postgres is the authoritative store for job and lifecycle state.
+// - Partial unique indexes (one active job per clip/type, one active rough-cut
+//   generation per project, one active export per rough cut + format) cannot be
+//   expressed here; they live in the init migration SQL.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,24 +17,139 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model User {
-  id           String    @id @default(cuid())
-  email        String    @unique
-  name         String?
-  image        String?
-  passwordHash String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+// ───────────────────────────── Enums ─────────────────────────────
 
-  projects  Project[]
-  accounts  Account[]
-  sessions  Session[]
+enum ProjectStatus {
+  DRAFT
+  INGESTING
+  READY
+  ERROR
+  DELETED
 }
 
-// NextAuth adapter tables
+enum ClipRole {
+  AROLL
+  BROLL
+}
+
+enum ClipStatus {
+  UPLOADING
+  UPLOADED
+  INGESTING
+  INGESTED
+  TRANSCRIBING
+  TRANSCRIBED
+  ERROR
+  QUARANTINED
+  EXPIRED
+}
+
+enum UploadStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  FAILED
+}
+
+enum AssetKind {
+  ORIGINAL
+  NORMALIZED_CFR
+  EXPORT
+  TEMP_UPLOAD
+}
+
+enum AssetStatus {
+  PENDING
+  READY
+  EXPIRED
+  DELETED
+  QUARANTINED
+}
+
+enum JobType {
+  INGEST
+  NORMALIZE_CFR
+  TRANSCRIBE
+  GENERATE_ROUGHCUT
+  EXPORT_FCPXML
+  EXPORT_EDL
+  CLEANUP
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  // Reserved. V1 reconciliation moves stale jobs straight to FAILED.
+  STALE
+  CANCELED
+}
+
+enum RoughCutStatus {
+  GENERATING
+  READY
+  FAILED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum ExportFormat {
+  FCPXML_1_14
+  EDL_CMX3600
+}
+
+enum ExportStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+  EXPIRED
+}
+
+enum UsageType {
+  WHISPER_TRANSCRIPTION
+  CLAUDE_ROUGHCUT
+  STORAGE
+  EXPORT
+}
+
+enum WebhookKeyStatus {
+  CURRENT
+  PREVIOUS
+  REVOKED
+}
+
+enum WebhookDeliveryStatus {
+  ACCEPTED
+  FAILED
+}
+
+// ───────────────────────────── Auth.js ─────────────────────────────
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts        Account[]
+  sessions        Session[]
+  projects        Project[]
+  idempotencyKeys IdempotencyKey[]
+  usageEvents     UsageEvent[]
+}
+
 model Account {
-  id                String  @id @default(cuid())
-  userId            String
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @db.Uuid
   type              String
   provider          String
   providerAccountId String
@@ -39,14 +164,18 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
 }
 
 model Session {
-  id           String   @id @default(cuid())
+  id           String   @id @default(uuid()) @db.Uuid
   sessionToken String   @unique
-  userId       String
+  userId       String   @db.Uuid
   expires      DateTime
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model VerificationToken {
@@ -57,138 +186,383 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
-model Project {
-  id          String        @id @default(cuid())
-  userId      String
-  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  description String?
-  status      ProjectStatus @default(DRAFT)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+// ───────────────────────────── Projects & media ─────────────────────────────
 
-  clips        Clip[]
-  roughCuts    RoughCut[]
-  chatMessages ChatMessage[]
-  exports      Export[]
+model Project {
+  id               String        @id @default(uuid()) @db.Uuid
+  userId           String        @db.Uuid
+  name             String
+  status           ProjectStatus @default(DRAFT)
+  activeRoughCutId String?       @unique @db.Uuid
+  deletedAt        DateTime?
+  purgeAfter       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeRoughCut RoughCut? @relation("ActiveRoughCut", fields: [activeRoughCutId], references: [id], onDelete: SetNull)
+
+  uploadSessions  UploadSession[]
+  assets          MediaAsset[]
+  clips           Clip[]
+  jobs            ProcessingJob[]
+  roughCuts       RoughCut[]       @relation("ProjectRoughCuts")
+  chatMessages    ChatMessage[]
+  exports         Export[]
+  usageEvents     UsageEvent[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([purgeAfter])
 }
 
-enum ProjectStatus {
-  DRAFT
-  PROCESSING
-  READY
-  ERROR
+model UploadSession {
+  id             String       @id @default(uuid()) @db.Uuid
+  projectId      String       @db.Uuid
+  idempotencyKey String
+  filename       String
+  contentType    String
+  sizeBytes      BigInt
+  role           ClipRole     @default(AROLL)
+  s3Key          String       @unique
+  status         UploadStatus @default(PENDING)
+  clipId         String?      @unique @db.Uuid
+  expiresAt      DateTime
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip    Clip?   @relation(fields: [clipId], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, idempotencyKey])
+  @@index([status, expiresAt])
+}
+
+model MediaAsset {
+  id             String      @id @default(uuid()) @db.Uuid
+  projectId      String      @db.Uuid
+  clipId         String?     @db.Uuid
+  kind           AssetKind
+  status         AssetStatus @default(PENDING)
+  bucket         String
+  s3Key          String
+  filename       String
+  contentType    String
+  sizeBytes      BigInt?
+  checksumSha256 String?
+  expiresAt      DateTime?
+  deletedAt      DateTime?
+  quarantinedAt  DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip    Clip?   @relation("ClipAssets", fields: [clipId], references: [id], onDelete: SetNull)
+
+  originalOf   Clip?   @relation("ClipOriginalAsset")
+  normalizedOf Clip?   @relation("ClipNormalizedAsset")
+  export       Export?
+
+  @@unique([bucket, s3Key])
+  @@index([projectId])
+  @@index([clipId])
+  @@index([expiresAt])
+  @@index([status])
 }
 
 model Clip {
-  id              String     @id @default(cuid())
-  projectId       String
-  project         Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  fileName        String
-  s3Key           String     @unique
-  s3AudioKey      String?
-  durationSeconds Float?
-  width           Int?
-  height          Int?
-  fps             Float?
-  codec           String?
-  role            ClipRole   @default(AROLL)
-  status          ClipStatus @default(UPLOADED)
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  id                String     @id @default(uuid()) @db.Uuid
+  projectId         String     @db.Uuid
+  role              ClipRole   @default(AROLL)
+  status            ClipStatus @default(UPLOADED)
+  originalAssetId   String     @unique @db.Uuid
+  normalizedAssetId String?    @unique @db.Uuid
 
-  transcript Transcript?
-  brollTags  BrollTag[]
+  // Written by the INGEST job from ffprobe. Null until ingest succeeds.
+  isVfr                  Boolean?
+  fpsNum                 Int?
+  fpsDen                 Int?
+  durationFrames         Int?
+  durationSecondsDecimal Decimal? @db.Decimal(14, 6)
+  width                  Int?
+  height                 Int?
+  codec                  String?
+  audioSampleRate        Int?
+  audioChannels          Int?
+  timecodeStartFrame     Int?
+  probeJson              Json?
+  error                  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project         Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  originalAsset   MediaAsset  @relation("ClipOriginalAsset", fields: [originalAssetId], references: [id], onDelete: NoAction)
+  normalizedAsset MediaAsset? @relation("ClipNormalizedAsset", fields: [normalizedAssetId], references: [id], onDelete: SetNull)
+
+  assets            MediaAsset[]        @relation("ClipAssets")
+  uploadSession     UploadSession?
+  transcript        Transcript?
+  segments          TranscriptSegment[]
+  jobs              ProcessingJob[]
+  roughCutSegments  RoughCutSegment[]
+
+  @@index([projectId])
+  @@index([status])
 }
 
-enum ClipRole {
-  AROLL
-  BROLL
-}
-
-enum ClipStatus {
-  UPLOADED
-  EXTRACTING_AUDIO
-  TRANSCRIBING
-  TRANSCRIBED
-  ERROR
-}
+// ───────────────────────────── Transcripts ─────────────────────────────
 
 model Transcript {
-  id        String   @id @default(cuid())
-  clipId    String   @unique
-  clip      Clip     @relation(fields: [clipId], references: [id], onDelete: Cascade)
-  // Full Whisper verbose_json response stored as JSONB
-  // Shape: { text, segments: [{start, end, text}], words: [{word, start, end}] }
-  rawJson   Json
-  plainText String
-  language  String?
-  createdAt DateTime @default(now())
+  id                   String   @id @default(uuid()) @db.Uuid
+  clipId               String   @unique @db.Uuid
+  model                String
+  language             String?
+  // Sample rate of the audio sent for transcription. start/endSample below are in this rate.
+  transcriptSampleRate Int
+  rawJson              Json
+  plainText            String
+  createdAt            DateTime @default(now())
+
+  clip     Clip                @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  segments TranscriptSegment[]
+  words    TranscriptWord[]
 }
 
-model BrollTag {
-  id          String   @id @default(cuid())
-  clipId      String
-  clip        Clip     @relation(fields: [clipId], references: [id], onDelete: Cascade)
-  startSec    Float
-  endSec      Float
-  description String
-  tags        String[]
-  createdAt   DateTime @default(now())
+model TranscriptSegment {
+  id              String  @id @default(uuid()) @db.Uuid
+  transcriptId    String  @db.Uuid
+  clipId          String  @db.Uuid
+  segmentIndex    Int
+  startSample     Int
+  endSample       Int
+  startFrame      Int
+  endFrame        Int
+  startSecDecimal Decimal @db.Decimal(14, 6)
+  endSecDecimal   Decimal @db.Decimal(14, 6)
+  text            String
+
+  transcript       Transcript        @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  clip             Clip              @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  words            TranscriptWord[]
+  roughCutSegments RoughCutSegment[]
+
+  @@unique([transcriptId, segmentIndex])
+  @@index([clipId, startFrame])
 }
+
+model TranscriptWord {
+  id           String  @id @default(uuid()) @db.Uuid
+  transcriptId String  @db.Uuid
+  segmentId    String? @db.Uuid
+  wordIndex    Int
+  word         String
+  startSample  Int
+  endSample    Int
+  startFrame   Int
+  endFrame     Int
+
+  transcript Transcript         @relation(fields: [transcriptId], references: [id], onDelete: Cascade)
+  segment    TranscriptSegment? @relation(fields: [segmentId], references: [id], onDelete: SetNull)
+
+  @@unique([transcriptId, wordIndex])
+  @@index([segmentId])
+}
+
+// ───────────────────────────── Jobs & idempotency ─────────────────────────────
+
+model ProcessingJob {
+  id         String    @id @default(uuid()) @db.Uuid
+  projectId  String    @db.Uuid
+  clipId     String?   @db.Uuid
+  roughCutId String?   @db.Uuid
+  exportId   String?   @db.Uuid
+  type       JobType
+  status     JobStatus @default(PENDING)
+
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3)
+  lockedAt          DateTime?
+  heartbeatAt       DateTime?
+  // Hard deadline. Reconciliation fails any still-active job once now > staleAfter.
+  staleAfter        DateTime
+  maxRuntimeSeconds Int
+
+  inputJson  Json
+  outputJson Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  clip     Clip?     @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  roughCut RoughCut? @relation(fields: [roughCutId], references: [id], onDelete: Cascade)
+  export   Export?   @relation(fields: [exportId], references: [id], onDelete: Cascade)
+
+  usageEvents     UsageEvent[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@index([status])
+  @@index([staleAfter])
+  @@index([projectId])
+}
+
+model IdempotencyKey {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  projectId    String?  @db.Uuid
+  route        String
+  key          String
+  requestHash  String
+  // Null while the first request is still in flight.
+  responseJson Json?
+  jobId        String?  @db.Uuid
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job     ProcessingJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, route, key])
+  @@index([expiresAt])
+}
+
+// ───────────────────────────── Rough cuts, chat, export ─────────────────────────────
 
 model RoughCut {
-  id        String   @id @default(cuid())
-  projectId String
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  version   Int      @default(1)
+  id        String         @id @default(uuid()) @db.Uuid
+  projectId String         @db.Uuid
+  version   Int
   prompt    String?
-  // Array of RoughCutSegment: { clipId, clipFileName, startSec, endSec, text, order }
-  segments  Json
   rationale String?
-  createdAt DateTime @default(now())
+  status    RoughCutStatus @default(GENERATING)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
 
-  exports Export[]
+  project          Project  @relation("ProjectRoughCuts", fields: [projectId], references: [id], onDelete: Cascade)
+  activeForProject Project? @relation("ActiveRoughCut")
+
+  segments     RoughCutSegment[]
+  chatMessages ChatMessage[]
+  exports      Export[]
+  jobs         ProcessingJob[]
+
+  @@unique([projectId, version])
+}
+
+model RoughCutSegment {
+  id                  String  @id @default(uuid()) @db.Uuid
+  roughCutId          String  @db.Uuid
+  clipId              String  @db.Uuid
+  transcriptSegmentId String? @db.Uuid
+  order               Int
+  // Half-open range in source-clip frames: [sourceStartFrame, sourceEndFrame).
+  sourceStartFrame    Int
+  sourceEndFrame      Int
+  displayText         String
+
+  roughCut          RoughCut           @relation(fields: [roughCutId], references: [id], onDelete: Cascade)
+  clip              Clip               @relation(fields: [clipId], references: [id], onDelete: NoAction)
+  transcriptSegment TranscriptSegment? @relation(fields: [transcriptSegmentId], references: [id], onDelete: SetNull)
+
+  @@unique([roughCutId, order])
+  @@index([clipId])
 }
 
 model ChatMessage {
-  id         String      @id @default(cuid())
-  projectId  String
-  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id         String      @id @default(uuid()) @db.Uuid
+  projectId  String      @db.Uuid
+  roughCutId String?     @db.Uuid
   role       MessageRole
   content    String
-  roughCutId String?
+  tokenCount Int?
   createdAt  DateTime    @default(now())
-}
 
-enum MessageRole {
-  USER
-  ASSISTANT
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  roughCut RoughCut? @relation(fields: [roughCutId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
 }
 
 model Export {
-  id          String       @id @default(cuid())
-  projectId   String
-  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  roughCutId  String
-  roughCut    RoughCut     @relation(fields: [roughCutId], references: [id])
-  format      ExportFormat
-  status      ExportStatus @default(PENDING)
-  s3Key       String?
-  downloadUrl String?
-  errorMsg    String?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  id         String       @id @default(uuid()) @db.Uuid
+  projectId  String       @db.Uuid
+  roughCutId String       @db.Uuid
+  format     ExportFormat
+  status     ExportStatus @default(PENDING)
+  assetId    String?      @unique @db.Uuid
+  filename   String
+  expiresAt  DateTime?
+  error      String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  project  Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  roughCut RoughCut    @relation(fields: [roughCutId], references: [id], onDelete: NoAction)
+  asset    MediaAsset? @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  jobs ProcessingJob[]
+
+  @@index([projectId])
+  @@index([roughCutId, format])
 }
 
-enum ExportFormat {
-  FCPXML
-  EDL
+// ───────────────────────────── Usage ─────────────────────────────
+
+model UsageEvent {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  projectId String    @db.Uuid
+  jobId     String?   @db.Uuid
+  type      UsageType
+  provider  String
+  model     String?
+
+  transcribedSeconds Decimal? @db.Decimal(14, 3)
+  inputTokens        Int?
+  outputTokens       Int?
+  storageBytes       BigInt?
+
+  // Snapshot at the time of the event. Never recomputed from current prices.
+  estimatedCostUsdDecimal Decimal  @db.Decimal(12, 6)
+  metadataJson            Json?
+  createdAt               DateTime @default(now())
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job     ProcessingJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId])
 }
 
-enum ExportStatus {
-  PENDING
-  PROCESSING
-  DONE
-  ERROR
+// ───────────────────────────── Processor webhooks ─────────────────────────────
+
+model WebhookSigningKey {
+  id        String           @id @default(uuid()) @db.Uuid
+  kid       String           @unique
+  // Raw 32-byte Ed25519 public key, base64url encoded.
+  publicKey String
+  status    WebhookKeyStatus @default(CURRENT)
+  notBefore DateTime
+  notAfter  DateTime?
+  createdAt DateTime         @default(now())
+  revokedAt DateTime?
+}
+
+model WebhookDelivery {
+  id         String                @id @default(uuid()) @db.Uuid
+  kid        String
+  nonce      String                @unique
+  jobId      String                @db.Uuid
+  status     WebhookDeliveryStatus @default(ACCEPTED)
+  receivedAt DateTime              @default(now())
+
+  @@index([receivedAt])
+  @@index([jobId])
 }

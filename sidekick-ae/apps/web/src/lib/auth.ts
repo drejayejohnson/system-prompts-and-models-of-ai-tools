@@ -1,60 +1,44 @@
 import NextAuth from "next-auth";
+import type { Provider } from "next-auth/providers";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
-import { prisma } from "./prisma";
 import { z } from "zod";
-import crypto from "crypto";
+import { prisma } from "./prisma";
+import { verifyPassword } from "./password";
 
-function hashPassword(password: string): string {
-  return crypto.createHash("sha256").update(password).digest("hex");
+const credentialsSchema = z.object({ email: z.string().email(), password: z.string().min(8).max(200) });
+
+const providers: Provider[] = [
+  Credentials({
+    credentials: { email: { type: "email" }, password: { type: "password" } },
+    async authorize(raw) {
+      const parsed = credentialsSchema.safeParse(raw);
+      if (!parsed.success) return null;
+      const user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+      if (!user?.passwordHash) return null;
+      if (!(await verifyPassword(parsed.data.password, user.passwordHash))) return null;
+      return { id: user.id, email: user.email, name: user.name, image: user.image };
+    },
+  }),
+];
+
+if (process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET) {
+  providers.push(Google);
 }
-
-export function verifyPassword(password: string, hash: string): boolean {
-  return hashPassword(password) === hash;
-}
-
-export { hashPassword };
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
+  // Credentials sign-in requires JWT sessions.
   session: { strategy: "jwt" },
-  providers: [
-    Google({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    }),
-    Credentials({
-      credentials: {
-        email: { label: "Email", type: "email" },
-        password: { label: "Password", type: "password" },
-      },
-      async authorize(credentials) {
-        const parsed = z
-          .object({ email: z.string().email(), password: z.string().min(8) })
-          .safeParse(credentials);
-        if (!parsed.success) return null;
-
-        const user = await prisma.user.findUnique({
-          where: { email: parsed.data.email },
-        });
-        if (!user?.passwordHash) return null;
-        if (!verifyPassword(parsed.data.password, user.passwordHash)) return null;
-
-        return { id: user.id, email: user.email, name: user.name, image: user.image };
-      },
-    }),
-  ],
-  pages: {
-    signIn: "/login",
-  },
+  providers,
   callbacks: {
     jwt({ token, user }) {
-      if (user) token.id = user.id;
+      if (user?.id) token.sub = user.id;
       return token;
     },
     session({ session, token }) {
-      if (token.id) session.user.id = token.id as string;
+      if (token.sub) session.user.id = token.sub;
       return session;
     },
   },

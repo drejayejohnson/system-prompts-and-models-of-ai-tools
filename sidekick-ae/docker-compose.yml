@@ -1,5 +1,4 @@
-version: "3.9"
-
+# Local infrastructure only. The web app and processor run on the host for now.
 services:
   postgres:
     image: postgres:16-alpine
@@ -43,57 +42,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-
-  processor:
-    build:
-      context: ./apps/processor
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    environment:
-      DATABASE_URL: postgresql://sidekick:sidekick@postgres:5432/sidekickae
-      REDIS_URL: redis://redis:6379
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: sidekick-uploads
-      S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin
-      NEXT_PUBLIC_APP_URL: http://web:3000
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_started
-
-  web:
-    build:
-      context: ./apps/web
-      dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
-    environment:
-      DATABASE_URL: postgresql://sidekick:sidekick@postgres:5432/sidekickae
-      REDIS_URL: redis://redis:6379
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: sidekick-uploads
-      S3_REGION: us-east-1
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin
-      PROCESSOR_URL: http://processor:8000
-      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
-      NEXTAUTH_URL: http://localhost:3000
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
 
 volumes:
   pgdata:

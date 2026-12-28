@@ -1,46 +1,56 @@
-import {
-  S3Client,
-  PutObjectCommand,
-  GetObjectCommand,
-  DeleteObjectCommand,
-} from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-export const s3 = new S3Client({
-  region: process.env.S3_REGION ?? "us-east-1",
-  endpoint: process.env.S3_ENDPOINT,
-  forcePathStyle: !!process.env.S3_ENDPOINT, // required for MinIO
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY_ID!,
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
-  },
-});
+let client: S3Client | undefined;
 
-const BUCKET = process.env.S3_BUCKET!;
-
-export async function getUploadPresignedUrl(
-  key: string,
-  contentType: string,
-  expiresIn = 3600
-): Promise<string> {
-  const command = new PutObjectCommand({
-    Bucket: BUCKET,
-    Key: key,
-    ContentType: contentType,
+function s3(): S3Client {
+  client ??= new S3Client({
+    region: process.env.S3_REGION ?? "us-east-1",
+    endpoint: process.env.S3_ENDPOINT || undefined,
+    forcePathStyle: !!process.env.S3_ENDPOINT, // MinIO
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "",
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "",
+    },
   });
-  return getSignedUrl(s3, command, { expiresIn });
+  return client;
 }
 
-export async function getDownloadPresignedUrl(
-  key: string,
-  expiresIn = 3600
-): Promise<string> {
-  const command = new GetObjectCommand({ Bucket: BUCKET, Key: key });
-  return getSignedUrl(s3, command, { expiresIn });
+export function uploadBucket(): string {
+  const bucket = process.env.S3_BUCKET;
+  if (!bucket) throw new Error("S3_BUCKET is not set");
+  return bucket;
 }
 
-export async function deleteObject(key: string): Promise<void> {
-  await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
+/** Presigned PUT bound to an exact content type and byte length. */
+export function presignUpload(args: { bucket: string; key: string; contentType: string; sizeBytes: number; expiresInSeconds: number }) {
+  return getSignedUrl(
+    s3(),
+    new PutObjectCommand({ Bucket: args.bucket, Key: args.key, ContentType: args.contentType, ContentLength: args.sizeBytes }),
+    { expiresIn: args.expiresInSeconds }
+  );
 }
 
-export { BUCKET };
+export function presignDownload(args: { bucket: string; key: string; filename: string; expiresInSeconds: number }) {
+  return getSignedUrl(
+    s3(),
+    new GetObjectCommand({
+      Bucket: args.bucket,
+      Key: args.key,
+      ResponseContentDisposition: `attachment; filename="${args.filename.replace(/["\\\r\n]/g, "_")}"`,
+    }),
+    { expiresIn: args.expiresInSeconds }
+  );
+}
+
+/** Size of the stored object, or null if it does not exist. */
+export async function objectSize(bucket: string, key: string): Promise<number | null> {
+  try {
+    const head = await s3().send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return head.ContentLength ?? null;
+  } catch (err) {
+    const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status === 404) return null;
+    throw err;
+  }
+}

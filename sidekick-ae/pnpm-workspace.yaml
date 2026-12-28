@@ -1,0 +1,8 @@
+packages:
+  - apps/web
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - esbuild
+  - prisma
+  - sharp

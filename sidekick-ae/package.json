@@ -1,13 +1,11 @@
 {
   "name": "sidekick-ae",
   "private": true,
-  "workspaces": [
-    "apps/web"
-  ],
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",
-    "lint": "pnpm --filter web lint"
+    "typecheck": "pnpm --filter web typecheck",
+    "test": "pnpm --filter web test"
   },
-  "packageManager": "pnpm@9.0.0"
+  "packageManager": "pnpm@10.28.0"
 }
