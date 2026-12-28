@@ -22,3 +22,6 @@ release/
 .DS_Store
 *.pem
 .vercel
+
+# TypeScript incremental build cache
+*.tsbuildinfo
