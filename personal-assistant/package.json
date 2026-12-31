@@ -6,27 +6,24 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
     "electron": "electron electron/main.js",
-    "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron electron/main.js\"",
-    "electron:build": "npm run build && electron-builder",
-    "db:push": "prisma db push",
-    "db:studio": "prisma studio"
+    "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && APP_URL=http://localhost:3000 electron electron/main.js\"",
+    "electron:build": "electron-builder --mac"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.30.0",
-    "@prisma/client": "^5.18.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
-    "googleapis": "^144.0.0",
+    "googleapis": "^191.0.0",
     "lucide-react": "^0.447.0",
-    "next": "15.0.0",
-    "next-auth": "^5.0.0-beta.22",
-    "openai": "^4.67.0",
+    "next": "^15.5.31",
+    "next-auth": "^5.0.0-beta.32",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "tailwind-merge": "^2.5.3",
-    "zod": "^3.23.8"
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^2.5.3"
   },
   "devDependencies": {
     "@types/node": "^22.7.5",
@@ -34,10 +31,9 @@
     "@types/react-dom": "^18.3.1",
     "autoprefixer": "^10.5.0",
     "concurrently": "^9.0.1",
-    "electron": "^32.1.2",
-    "electron-builder": "^25.1.7",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "postcss": "^8.4.47",
-    "prisma": "^5.18.0",
     "tailwindcss": "^3.4.13",
     "typescript": "^5.6.3",
     "wait-on": "^8.0.1"
@@ -47,13 +43,15 @@
     "productName": "Personal Assistant",
     "mac": {
       "category": "public.app-category.productivity",
-      "icon": "public/icon.icns"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "The assistant listens when you start a voice conversation."
+      }
     },
     "files": [
-      ".next/**/*",
       "electron/**/*",
-      "public/**/*",
-      "node_modules/**/*"
+      "package.json"
     ]
-  }
+  },
+  "main": "electron/main.js"
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useRef, useCallback } from "react";
-import type { VoiceStatus } from "@/types";
+import { useState, useRef, useCallback, useEffect } from "react";
+import type { PendingAction, VoiceStatus } from "@/types";
 
 interface UseVoiceReturn {
   status: VoiceStatus;
@@ -9,80 +9,137 @@ interface UseVoiceReturn {
   stop: () => void;
   audioLevel: number;
   lastTranscript: string;
+  error: string | null;
+  /** Emails and invitations the assistant prepared, awaiting approval */
+  pendingActions: PendingAction[];
+  /** Tell the assistant what the user decided about the oldest pending action */
+  settleAction: (action: PendingAction, done: boolean) => void;
 }
+
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function useVoice(): UseVoiceReturn {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [audioLevel, setAudioLevel] = useState(0);
   const [lastTranscript, setLastTranscript] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
+  const micRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
+
+  const send = (event: unknown) => {
+    if (dcRef.current?.readyState === "open") dcRef.current.send(JSON.stringify(event));
+  };
 
   const pollAudioLevel = useCallback(() => {
     if (!analyserRef.current) return;
     const data = new Uint8Array(analyserRef.current.frequencyBinCount);
     analyserRef.current.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-    setAudioLevel(avg / 128);
+    setAudioLevel(data.reduce((a, b) => a + b, 0) / data.length / 128);
     animFrameRef.current = requestAnimationFrame(pollAudioLevel);
   }, []);
 
-  const handleDataChannelMessage = useCallback(
-    async (event: MessageEvent) => {
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(event.data as string);
-      } catch {
-        return;
-      }
+  /** Releases the microphone, the call and the audio graph. */
+  const teardown = useCallback(() => {
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    animFrameRef.current = null;
+    dcRef.current?.close();
+    pcRef.current?.close();
+    micRef.current?.getTracks().forEach((t) => t.stop());
+    audioCtxRef.current?.close().catch(() => {});
+    if (audioRef.current) audioRef.current.srcObject = null;
+    dcRef.current = null;
+    pcRef.current = null;
+    micRef.current = null;
+    audioCtxRef.current = null;
+    analyserRef.current = null;
+    setAudioLevel(0);
+  }, []);
 
-      if (
-        msg.type === "response.audio_transcript.done" &&
-        typeof msg.transcript === "string"
-      ) {
-        setLastTranscript(msg.transcript);
-      }
+  const stop = useCallback(() => {
+    teardown();
+    setStatus("idle");
+  }, [teardown]);
 
-      if (msg.type === "response.function_call_arguments.done") {
-        const fnName = msg.name as string;
-        const fnArgs = JSON.parse((msg.arguments as string) ?? "{}");
-        const callId = msg.call_id as string;
+  useEffect(() => teardown, [teardown]);
 
-        let result = "";
+  const handleEvent = useCallback(async (event: MessageEvent) => {
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(event.data as string);
+    } catch {
+      return;
+    }
+
+    switch (msg.type) {
+      case "output_audio_buffer.started":
+        setStatus("speaking");
+        break;
+      case "output_audio_buffer.stopped":
+      case "output_audio_buffer.cleared":
+        setStatus("listening");
+        break;
+      // Transcript of what the assistant said (name differs between API versions)
+      case "response.output_audio_transcript.done":
+      case "response.audio_transcript.done":
+        if (typeof msg.transcript === "string") setLastTranscript(msg.transcript);
+        break;
+      case "error":
+        console.error("Realtime error:", msg.error);
+        break;
+      case "response.function_call_arguments.done": {
+        let output: unknown;
         try {
-          result = await dispatchToolCall(fnName, fnArgs);
-        } catch (err) {
-          result = `Error: ${err instanceof Error ? err.message : "unknown error"}`;
+          const res = await fetch("/api/tools", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: msg.name,
+              args: JSON.parse((msg.arguments as string) || "{}"),
+              timeZone: timeZone(),
+            }),
+          });
+          const data = await res.json();
+          if (data.pending) setPendingActions((prev) => [...prev, data.pending as PendingAction]);
+          output = data.output ?? { error: data.error ?? "Tool failed" };
+        } catch {
+          output = { error: "The tool could not be reached" };
         }
-
-        dcRef.current?.send(
-          JSON.stringify({
-            type: "conversation.item.create",
-            item: {
-              type: "function_call_output",
-              call_id: callId,
-              output: result,
-            },
-          })
-        );
-        dcRef.current?.send(JSON.stringify({ type: "response.create" }));
+        send({
+          type: "conversation.item.create",
+          item: { type: "function_call_output", call_id: msg.call_id, output: JSON.stringify(output) },
+        });
+        send({ type: "response.create" });
+        break;
       }
-    },
-    []
-  );
+    }
+  }, []);
 
   const start = useCallback(async () => {
     setStatus("connecting");
+    setError(null);
 
     try {
-      const tokenRes = await fetch("/api/realtime/session", { method: "POST" });
-      if (!tokenRes.ok) throw new Error("Failed to get session token");
-      const { clientSecret } = await tokenRes.json();
-      const ephemeralKey: string = clientSecret.value;
+      // Ask for the microphone first so a refusal is reported clearly.
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => {
+        throw new Error("Microphone access was blocked");
+      });
+      micRef.current = mic;
+
+      const tokenRes = await fetch("/api/realtime/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timeZone: timeZone() }),
+      });
+      if (tokenRes.status === 401) throw new Error("Please sign in again");
+      if (!tokenRes.ok) throw new Error("Voice is not available right now");
+      const { clientSecret } = (await tokenRes.json()) as { clientSecret: string };
 
       const pc = new RTCPeerConnection();
       pcRef.current = pc;
@@ -95,185 +152,66 @@ export function useVoice(): UseVoiceReturn {
       pc.ontrack = (e) => {
         if (audioRef.current) audioRef.current.srcObject = e.streams[0];
       };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+          setError("The voice connection dropped");
+          teardown();
+          setStatus("error");
+        }
+      };
 
-      const ms = await navigator.mediaDevices.getUserMedia({ audio: true });
-      ms.getTracks().forEach((t) => pc.addTrack(t, ms));
+      mic.getTracks().forEach((t) => pc.addTrack(t, mic));
 
       const ctx = new AudioContext();
-      const src = ctx.createMediaStreamSource(ms);
+      audioCtxRef.current = ctx;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
-      src.connect(analyser);
+      ctx.createMediaStreamSource(mic).connect(analyser);
       analyserRef.current = analyser;
       animFrameRef.current = requestAnimationFrame(pollAudioLevel);
 
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
-      dc.addEventListener("message", handleDataChannelMessage);
-      dc.addEventListener("open", () => setStatus("connected"));
+      dc.addEventListener("message", handleEvent);
+      dc.addEventListener("open", () => setStatus("listening"));
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const sdpRes = await fetch(
-        "https://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview-2024-12-17",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${ephemeralKey}`,
-            "Content-Type": "application/sdp",
-          },
-          body: offer.sdp,
-        }
-      );
+      const sdpRes = await fetch("https://api.openai.com/v1/realtime/calls", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${clientSecret}`, "Content-Type": "application/sdp" },
+        body: offer.sdp,
+      });
+      if (!sdpRes.ok) throw new Error("Could not connect to the voice service");
 
-      if (!sdpRes.ok) throw new Error("OpenAI WebRTC handshake failed");
-
-      const sdpAnswer = await sdpRes.text();
-      await pc.setRemoteDescription({ type: "answer", sdp: sdpAnswer });
-
-      setStatus("listening");
+      await pc.setRemoteDescription({ type: "answer", sdp: await sdpRes.text() });
     } catch (err) {
       console.error("Voice start error:", err);
+      setError(err instanceof Error ? err.message : "Voice failed to start");
+      teardown();
       setStatus("error");
-      stop();
     }
-  }, [handleDataChannelMessage, pollAudioLevel]);
+  }, [handleEvent, pollAudioLevel, teardown]);
 
-  const stop = useCallback(() => {
-    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
-    dcRef.current?.close();
-    pcRef.current?.close();
-    pcRef.current = null;
-    dcRef.current = null;
-    setAudioLevel(0);
-    setStatus("idle");
+  const settleAction = useCallback((action: PendingAction, done: boolean) => {
+    setPendingActions((prev) => prev.filter((a) => a !== action));
+    const what = action.type === "send_email" ? "email" : "calendar invitation";
+    send({
+      type: "conversation.item.create",
+      item: {
+        type: "message",
+        role: "user",
+        content: [{
+          type: "input_text",
+          text: done
+            ? `(On screen, I approved the ${what}. It has now been ${action.type === "send_email" ? "sent" : "created"}.)`
+            : `(On screen, I discarded the ${what}. It was not ${action.type === "send_email" ? "sent" : "created"}.)`,
+        }],
+      },
+    });
+    send({ type: "response.create" });
   }, []);
 
-  return { status, start, stop, audioLevel, lastTranscript };
-}
-
-async function dispatchToolCall(
-  name: string,
-  args: Record<string, unknown>
-): Promise<string> {
-  switch (name) {
-    case "get_emails": {
-      const params = new URLSearchParams();
-      if (args.maxResults) params.set("maxResults", String(args.maxResults));
-      if (args.query) params.set("query", String(args.query));
-      const res = await fetch(`/api/email?${params}`);
-      const data = await res.json();
-      if (data.threads) {
-        return JSON.stringify(
-          data.threads.slice(0, 5).map((t: Record<string, unknown>) => ({
-            subject: t.subject,
-            from: t.from,
-            date: t.date,
-            snippet: t.snippet,
-            unread: t.unread,
-          }))
-        );
-      }
-      return JSON.stringify({ error: data.error });
-    }
-
-    case "send_email": {
-      const res = await fetch("/api/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(args),
-      });
-      const data = await res.json();
-      return data.messageId
-        ? `Email sent successfully (id: ${data.messageId})`
-        : `Failed: ${data.error}`;
-    }
-
-    case "get_calendar_events": {
-      const params = new URLSearchParams({ days: String(args.days ?? 7) });
-      const res = await fetch(`/api/calendar?${params}`);
-      const data = await res.json();
-      if (data.events) {
-        return JSON.stringify(
-          data.events.map((e: Record<string, unknown>) => ({
-            title: e.title,
-            start: e.start,
-            end: e.end,
-            location: e.location,
-          }))
-        );
-      }
-      return JSON.stringify({ error: data.error });
-    }
-
-    case "create_calendar_event": {
-      const res = await fetch("/api/calendar", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(args),
-      });
-      const data = await res.json();
-      return data.event
-        ? `Event "${data.event.title}" created for ${data.event.start}`
-        : `Failed: ${data.error}`;
-    }
-
-    case "search_ghl_contact": {
-      const params = new URLSearchParams({ query: String(args.query ?? "") });
-      const res = await fetch(`/api/ghl/contacts?${params}`);
-      const data = await res.json();
-      if (data.contacts?.length) {
-        return JSON.stringify(
-          data.contacts.slice(0, 3).map((c: Record<string, unknown>) => ({
-            name: `${c.firstName} ${c.lastName}`,
-            email: c.email,
-            phone: c.phone,
-            company: c.companyName,
-          }))
-        );
-      }
-      return "No contacts found.";
-    }
-
-    case "get_ghl_pipeline": {
-      const params = new URLSearchParams({ includePipelines: "true" });
-      if (args.pipelineId) params.set("pipelineId", String(args.pipelineId));
-      const res = await fetch(`/api/ghl/opportunities?${params}`);
-      const data = await res.json();
-      if (data.opportunities) {
-        return JSON.stringify({
-          totalOpportunities: data.opportunities.length,
-          openDeals: data.opportunities.filter(
-            (o: Record<string, unknown>) => o.status === "open"
-          ).length,
-          recentOpportunities: data.opportunities.slice(0, 5).map(
-            (o: Record<string, unknown>) => ({
-              name: o.name,
-              stage: o.stageName,
-              value: o.monetaryValue,
-              contact: o.contactName,
-            })
-          ),
-        });
-      }
-      return JSON.stringify({ error: data.error });
-    }
-
-    case "create_ghl_task": {
-      if (!args.contactId) {
-        return "A contactId is required to create a task. Please search for the contact first.";
-      }
-      const res = await fetch("/api/ghl/contacts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(args),
-      });
-      const data = await res.json();
-      return data.id ? `Task created (id: ${data.id})` : `Failed: ${data.error}`;
-    }
-
-    default:
-      return `Unknown tool: ${name}`;
-  }
+  return { status, start, stop, audioLevel, lastTranscript, error, pendingActions, settleAction };
 }

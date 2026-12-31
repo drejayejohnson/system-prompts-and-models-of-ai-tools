@@ -15,7 +15,7 @@ export function CalendarView() {
   const fetchEvents = async (d = days) => {
     setLoading(true); setError(null);
     try {
-      const res = await fetch(`/api/calendar?days=${d}`);
+      const res = await fetch(`/api/calendar?days=${d}&timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`);
       if (!res.ok) throw new Error("Failed to fetch events");
       const data = await res.json();
       setEvents(data.events ?? []);

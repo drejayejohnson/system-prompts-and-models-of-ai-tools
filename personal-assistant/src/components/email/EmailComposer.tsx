@@ -8,9 +8,13 @@ interface EmailComposerProps {
   onClose?: () => void;
   defaultTo?: string;
   defaultSubject?: string;
+  /** Set when replying inside an existing Gmail thread */
+  threadId?: string;
+  /** Text of the thread being answered, given to the drafting assistant */
+  quoted?: string;
 }
 
-export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "" }: EmailComposerProps) {
+export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "", threadId, quoted }: EmailComposerProps) {
   const [to, setTo] = useState(defaultTo);
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState("");
@@ -18,15 +22,15 @@ export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "" }: 
   const [drafting, setDrafting] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const draftWithAI = async () => {
     if (!intent.trim()) return;
     setDrafting(true);
     try {
-      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [{ id: "1", role: "user",
-          content: `Draft a professional email:\nTo: ${to || "the recipient"}\nIntent: ${intent}\n\nRespond in this exact JSON format:\n{"subject": "...", "body": "..."}` }] }) });
-      const text = await res.text();
+      const res = await fetch("/api/assist", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task: "draft", text: `To: ${to || "the recipient"}\nWhat I want to say: ${intent}${quoted ? `\n\nThread I am replying to:\n${quoted}` : ""}` }) });
+      const { text = "" } = await res.json();
       const match = text.match(/\{[\s\S]*\}/);
       if (match) {
         const parsed = JSON.parse(match[0]);
@@ -38,10 +42,10 @@ export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "" }: 
 
   const send = async () => {
     if (!to || !subject || !body) return;
-    setSending(true);
+    setSending(true); setFailed(false);
     try {
-      const res = await fetch("/api/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, subject, body }) });
-      if (res.ok) { setSent(true); setTimeout(() => onClose?.(), 1500); }
+      const res = await fetch("/api/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, subject, body, threadId }) });
+      if (res.ok) { setSent(true); setTimeout(() => onClose?.(), 1500); } else setFailed(true);
     } finally { setSending(false); }
   };
 
@@ -50,7 +54,7 @@ export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "" }: 
   return (
     <div className="flex flex-col gap-3 h-full">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-warm-800">New Email</h3>
+        <h3 className="font-semibold text-warm-800">{threadId ? "Reply" : "New Email"}</h3>
         {onClose && <button onClick={onClose} className="p-1 rounded-lg hover:bg-warm-100 text-warm-500"><X className="w-4 h-4" /></button>}
       </div>
       <div className="flex gap-2">
@@ -72,6 +76,7 @@ export function EmailComposer({ onClose, defaultTo = "", defaultSubject = "" }: 
           to && subject && body && !sending ? "bg-coral-500 hover:bg-coral-600 text-white" : "bg-warm-100 text-warm-400 cursor-not-allowed")}>
         {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}Send Email
       </button>
+      {failed && <p className="text-xs text-red-600 text-center">The email could not be sent. Please try again.</p>}
     </div>
   );
 }

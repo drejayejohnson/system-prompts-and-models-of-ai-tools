@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searchContacts, getContact } from "@/lib/ghl";
+import { requireSession } from "@/lib/session";
+import { searchContacts, getContact, ghlConfigured } from "@/lib/ghl";
 
 export async function GET(req: NextRequest) {
-  if (!process.env.GHL_API_KEY) return NextResponse.json({ error: "GHL not configured" }, { status: 500 });
+  const { denied } = await requireSession();
+  if (denied) return denied;
+  if (!ghlConfigured()) return NextResponse.json({ error: "GHL not configured" }, { status: 500 });
   const { searchParams } = new URL(req.url);
   const query = searchParams.get("query");
   const id = searchParams.get("id");

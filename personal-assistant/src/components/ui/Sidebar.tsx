@@ -17,6 +17,7 @@ const navItems = [
 export function Sidebar() {
   const pathname = usePathname();
   const { data: session, status } = useSession();
+  if (pathname === "/login") return null;
 
   return (
     <aside className="w-16 md:w-56 flex flex-col bg-white border-r border-warm-100 flex-shrink-0 h-full">

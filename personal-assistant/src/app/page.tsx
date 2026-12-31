@@ -2,7 +2,7 @@ import { VoiceButton } from "@/components/voice/VoiceButton";
 
 export default function VoicePage() {
   return (
-    <div className="flex flex-col items-center justify-center h-full gap-8 px-4">
+    <div className="flex flex-col items-center justify-center h-full gap-8 px-4 py-6 overflow-y-auto">
       <div className="text-center">
         <h1 className="text-2xl font-semibold text-warm-800">How can I help?</h1>
         <p className="mt-1 text-sm text-warm-400">

@@ -1,14 +1,21 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useSession, signIn, signOut } from "next-auth/react";
-import { CheckCircle2, Circle, ExternalLink } from "lucide-react";
+import { CheckCircle2, Circle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export default function SettingsPage() {
   const { data: session, status } = useSession();
+  const [server, setServer] = useState<{ openai: boolean; anthropic: boolean; ghl: boolean } | null>(null);
+  useEffect(() => {
+    fetch("/api/status").then((r) => (r.ok ? r.json() : null)).then(setServer).catch(() => {});
+  }, []);
   const integrations = [
     { name: "Google (Gmail + Calendar)", description: "Read emails and manage your calendar", connected: status === "authenticated", onConnect: () => signIn("google"), onDisconnect: () => signOut() },
-    { name: "GoHighLevel CRM", description: "Access contacts, pipeline, and appointments", connected: !!process.env.NEXT_PUBLIC_GHL_CONFIGURED, configNote: "Set GHL_API_KEY and GHL_LOCATION_ID in your .env.local file" },
+    { name: "GoHighLevel CRM", description: "Access contacts, pipeline, and appointments", connected: !!server?.ghl, configNote: "Set GHL_API_KEY and GHL_LOCATION_ID on the server" },
+    { name: "OpenAI (voice)", description: "Powers the voice assistant", connected: !!server?.openai, configNote: "Set OPENAI_API_KEY on the server" },
+    { name: "Claude (chat and drafting)", description: "Powers chat, summaries and email drafts", connected: !!server?.anthropic, configNote: "Set ANTHROPIC_API_KEY on the server" },
   ];
   return (
     <div className="max-w-xl mx-auto p-6 space-y-8">
@@ -40,21 +47,9 @@ export default function SettingsPage() {
           ))}
         </div>
       </section>
-      <section>
-        <h2 className="text-sm font-semibold text-warm-700 uppercase tracking-wide mb-3">Required API Keys</h2>
-        <div className="p-4 rounded-xl bg-warm-50 border border-warm-100 space-y-2">
-          <p className="text-xs text-warm-600">Add these to your <code className="bg-warm-200 px-1 rounded">.env.local</code> file:</p>
-          {[{ key: "OPENAI_API_KEY", label: "OpenAI (voice)" }, { key: "ANTHROPIC_API_KEY", label: "Anthropic/Claude (chat & drafting)" }, { key: "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET", label: "Google OAuth" }, { key: "GHL_API_KEY / GHL_LOCATION_ID", label: "GoHighLevel CRM" }].map(({ key, label }) => (
-            <div key={key} className="flex items-center gap-2">
-              <code className="text-xs bg-white border border-warm-200 px-2 py-0.5 rounded text-warm-700">{key}</code>
-              <span className="text-xs text-warm-400">— {label}</span>
-            </div>
-          ))}
-        </div>
-        <a href="https://github.com/purplelabelconsulting1/system-prompts-and-models-of-ai-tools/tree/main/personal-assistant" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-coral-500 hover:text-coral-700 mt-2">
-          <ExternalLink className="w-3 h-3" />View setup guide on GitHub
-        </a>
-      </section>
+      <p className="text-xs text-warm-400">
+        Keys are set as environment variables on the server, never in the browser. See SETUP.md in the project for the full list.
+      </p>
     </div>
   );
 }

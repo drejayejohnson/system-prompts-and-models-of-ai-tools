@@ -3,9 +3,10 @@
 import { useVoice } from "@/hooks/useVoice";
 import { Mic, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ConfirmCard } from "@/components/ui/ConfirmCard";
 
 export function VoiceButton() {
-  const { status, start, stop, audioLevel, lastTranscript } = useVoice();
+  const { status, start, stop, audioLevel, lastTranscript, error, pendingActions, settleAction } = useVoice();
 
   const isActive = status === "connected" || status === "listening" || status === "speaking";
   const isConnecting = status === "connecting";
@@ -54,12 +55,15 @@ export function VoiceButton() {
           {status === "listening" && "Listening…"}
           {status === "connected" && "Ready"}
           {status === "speaking" && "Speaking…"}
-          {isError && "Mic error — tap to retry"}
+          {isError && `${error ?? "Something went wrong"}. Tap to retry.`}
         </p>
         {lastTranscript && isActive && (
           <p className="mt-1 text-xs text-warm-400 max-w-xs text-center line-clamp-2">{lastTranscript}</p>
         )}
       </div>
+      {pendingActions.map((action, i) => (
+        <ConfirmCard key={i} action={action} onSettled={(done) => settleAction(action, done)} />
+      ))}
     </div>
   );
 }

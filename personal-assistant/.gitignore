@@ -25,3 +25,6 @@ release/
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# Mac shell: your own deployed address
+electron/config.json

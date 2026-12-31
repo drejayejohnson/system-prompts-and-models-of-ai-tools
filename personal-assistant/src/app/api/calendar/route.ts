@@ -1,16 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { requireSession } from "@/lib/session";
+import { safeTimeZone } from "@/lib/prompts";
 import { listCalendarEvents, createCalendarEvent } from "@/lib/gcal";
 import type { CreateEventParams } from "@/types";
 
 export async function GET(req: NextRequest) {
-  const session = await auth();
-  if (!session?.accessToken) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const { session, denied } = await requireSession();
+  if (denied) return denied;
+  if (!session.accessToken) return NextResponse.json({ error: "Google not connected" }, { status: 401 });
   const { searchParams } = new URL(req.url);
   const days = parseInt(searchParams.get("days") ?? "7", 10);
   const calendarId = searchParams.get("calendarId") ?? "primary";
   try {
-    const events = await listCalendarEvents(session.accessToken, { days, calendarId });
+    const events = await listCalendarEvents(session.accessToken, { days, calendarId, timeZone: safeTimeZone(searchParams.get("timeZone")) });
     return NextResponse.json({ events });
   } catch (err) {
     console.error("Calendar list error:", err);
@@ -19,12 +21,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  if (!session?.accessToken) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const { session, denied } = await requireSession();
+  if (denied) return denied;
+  if (!session.accessToken) return NextResponse.json({ error: "Google not connected" }, { status: 401 });
   const params = (await req.json()) as CreateEventParams;
   if (!params.title || !params.start || !params.end) return NextResponse.json({ error: "title, start, and end are required" }, { status: 400 });
   try {
-    const event = await createCalendarEvent(session.accessToken, params);
+    const event = await createCalendarEvent(session.accessToken, { ...params, timeZone: safeTimeZone(params.timeZone) });
     return NextResponse.json({ event });
   } catch (err) {
     console.error("Calendar create error:", err);

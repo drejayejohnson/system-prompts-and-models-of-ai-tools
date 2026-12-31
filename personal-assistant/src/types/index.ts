@@ -35,14 +35,16 @@ export interface EmailMessage {
   to: string;
   date: string;
   body: string;
-  isHtml: boolean;
+  /** RFC 5322 Message-ID header, used to thread replies */
+  messageIdHeader?: string;
 }
 
 export interface SendEmailParams {
   to: string;
   subject: string;
   body: string;
-  replyToMessageId?: string;
+  /** Gmail thread ID when this is a reply */
+  threadId?: string;
 }
 
 // ─── Calendar ───────────────────────────────────────────────────
@@ -65,6 +67,8 @@ export interface CreateEventParams {
   description?: string;
   attendees?: string[];
   location?: string;
+  /** IANA time zone the start/end times are expressed in */
+  timeZone?: string;
 }
 
 // ─── GoHighLevel ──────────────────────────────────────────────
@@ -106,15 +110,6 @@ export interface GHLPipeline {
   stages: GHLPipelineStage[];
 }
 
-export interface GHLAppointment {
-  id: string;
-  title: string;
-  contactId: string;
-  startTime: string;
-  endTime: string;
-  status: "confirmed" | "cancelled" | "showed" | "noshow";
-}
-
 // ─── Voice / Realtime ──────────────────────────────────────────
 export type VoiceStatus =
   | "idle"
@@ -124,12 +119,14 @@ export type VoiceStatus =
   | "speaking"
   | "error";
 
-export interface RealtimeSessionToken {
-  clientSecret: { value: string };
-}
+// ─── Actions that need the user's on-screen approval ──────────────
+export type PendingAction =
+  | { type: "send_email"; params: SendEmailParams }
+  | { type: "create_calendar_event"; params: CreateEventParams };
 
-// ─── Tool calls (voice function calling) ─────────────────────
-export interface ToolCallResult {
-  toolCallId: string;
-  output: string;
-}
+// ─── Chat stream (newline-delimited JSON from /api/chat) ─────────
+export type ChatStreamEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; name: string }
+  | { type: "confirm"; action: PendingAction }
+  | { type: "error"; message: string };

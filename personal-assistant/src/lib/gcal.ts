@@ -1,5 +1,4 @@
 import { google } from "googleapis";
-import { addDays, startOfDay, endOfDay } from "date-fns";
 import type { CalendarEvent, CreateEventParams } from "@/types";
 
 function getCalendarClient(accessToken: string) {
@@ -8,18 +7,30 @@ function getCalendarClient(accessToken: string) {
   return google.calendar({ version: "v3", auth });
 }
 
+/** Midnight today in the given IANA time zone, as an absolute instant. */
+function startOfDayIn(timeZone?: string): Date {
+  const now = new Date();
+  if (!timeZone) return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Wall-clock time in the zone, expressed as if it were server-local time.
+  const wall = new Date(now.toLocaleString("en-US", { timeZone }));
+  const offset = wall.getTime() - Math.floor(now.getTime() / 1000) * 1000;
+  wall.setHours(0, 0, 0, 0);
+  return new Date(wall.getTime() - offset);
+}
+
 export async function listCalendarEvents(
   accessToken: string,
-  options: { days?: number; calendarId?: string } = {}
+  options: { days?: number; calendarId?: string; timeZone?: string } = {}
 ): Promise<CalendarEvent[]> {
   const cal = getCalendarClient(accessToken);
-  const { days = 7, calendarId = "primary" } = options;
+  const { days = 7, calendarId = "primary", timeZone } = options;
 
-  const now = new Date();
+  const from = startOfDayIn(timeZone);
   const res = await cal.events.list({
     calendarId,
-    timeMin: startOfDay(now).toISOString(),
-    timeMax: endOfDay(addDays(now, days)).toISOString(),
+    timeMin: from.toISOString(),
+    timeMax: new Date(from.getTime() + (days + 1) * 86_400_000 - 1).toISOString(),
+    timeZone,
     singleEvents: true,
     orderBy: "startTime",
     maxResults: 50,
@@ -53,8 +64,9 @@ export async function createCalendarEvent(
       summary: params.title,
       description: params.description,
       location: params.location,
-      start: { dateTime: params.start, timeZone: "UTC" },
-      end: { dateTime: params.end, timeZone: "UTC" },
+      // A dateTime with an offset is taken as-is; one without is read in timeZone.
+      start: { dateTime: params.start, timeZone: params.timeZone },
+      end: { dateTime: params.end, timeZone: params.timeZone },
       attendees: params.attendees?.map((email) => ({ email })),
     },
   });
