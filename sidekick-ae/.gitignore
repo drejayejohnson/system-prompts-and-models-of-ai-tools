@@ -15,3 +15,4 @@ coverage/
 *.log
 *.tsbuildinfo
 next-env.d.ts
+.pytest_cache/

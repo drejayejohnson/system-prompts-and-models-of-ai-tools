@@ -4,15 +4,16 @@ AI assistant editor for interview footage: upload A-roll, transcribe it, ask for
 a story edit in chat, and export a frame-accurate timeline to Final Cut Pro
 (FCPXML) and EDL.
 
-This directory currently holds the **schema and reliability foundation**. The
-media pipeline, chat and UI are not built yet (see Status).
+This directory currently holds the **schema and reliability foundation** and
+the **FFmpeg layer** of the media processor. The job runner, chat and UI are
+not built yet (see Status).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `apps/web` | Next.js app: API routes, Prisma schema and migrations, tests |
-| `apps/processor` | Python media processor. Only the webhook signer exists so far |
+| `apps/processor` | Python media processor: FFmpeg layer and webhook signer. See its README |
 | `docker-compose.yml` | Local Postgres, Redis and MinIO |
 
 ## Run it
@@ -63,10 +64,12 @@ Built and tested:
 - Job lifecycle, reconciliation, idempotency keys, webhook verification
 - Rough-cut validation and versioned saving
 - Usage events with cost snapshots
+- FFmpeg layer: probe with constant/variable rate detection, constant-rate
+  conversion, frame-aligned audio extraction and chunking, safety limits
 
 Not built yet:
 
-- Processor: ffprobe ingest, VFR to CFR normalization, Whisper transcription,
+- Processor job runner (claim jobs, S3 transfer, Whisper calls, webhooks) and
   FCPXML/EDL generation
 - `POST /api/projects/:id/chat` (Claude rough-cut generation)
 - Cleanup worker that deletes expired objects from S3 and purges deleted projects
