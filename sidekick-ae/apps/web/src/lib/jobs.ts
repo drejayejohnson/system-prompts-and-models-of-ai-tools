@@ -6,8 +6,10 @@ import {
   maxRuntimeSecondsFor,
   quarantineOutputSchema,
   QUEUE_GRACE_SECONDS,
+  transcribeOutputSchema,
   type JobInput,
 } from "./contracts";
+import { recordUsage } from "./usage";
 
 export const ACTIVE_JOB_STATUSES = ["PENDING", "PROCESSING"] as const;
 
@@ -174,11 +176,13 @@ export async function syncJobOutcome(jobId: string): Promise<void> {
     case "INGEST": {
       if (!job.clipId) break;
       if (ok) {
-        await prisma.clip.updateMany({
+        const moved = await prisma.clip.updateMany({
           where: { id: job.clipId, status: "INGESTING" },
           data: { status: "INGESTED", error: null },
         });
-        await enqueueNormalizeIfVfr(job.clipId);
+        // A repeated notification must not restart a conversion that already ran and failed.
+        const alreadyTried = await prisma.processingJob.count({ where: { clipId: job.clipId, type: "NORMALIZE_CFR" } });
+        if (moved.count === 1 || alreadyTried === 0) await enqueueNormalizeIfVfr(job.clipId);
       } else {
         const quarantine = quarantineOutputSchema.safeParse(job.outputJson);
         if (quarantine.success) {
@@ -202,12 +206,14 @@ export async function syncJobOutcome(jobId: string): Promise<void> {
     }
     case "TRANSCRIBE": {
       if (!job.clipId) break;
-      await prisma.clip.updateMany({
+      const moved = await prisma.clip.updateMany({
         where: { id: job.clipId, status: "TRANSCRIBING" },
         data: ok
           ? { status: "TRANSCRIBED", error: null }
           : { status: "ERROR", error: job.error ?? "Transcription failed" },
       });
+      // Only the caller that made the transition records usage, so it is counted once.
+      if (ok && moved.count === 1) await recordTranscriptionUsage(job);
       break;
     }
     case "EXPORT_FCPXML":
@@ -232,6 +238,55 @@ export async function syncJobOutcome(jobId: string): Promise<void> {
   }
 
   await recomputeProjectStatus(job.projectId);
+}
+
+async function recordTranscriptionUsage(job: ProcessingJob): Promise<void> {
+  const output = transcribeOutputSchema.safeParse(job.outputJson);
+  const input = jobInputSchemas.TRANSCRIBE.safeParse(job.inputJson);
+  const project = await prisma.project.findUnique({ where: { id: job.projectId }, select: { userId: true } });
+  if (!output.success || !project) return;
+  await recordUsage({
+    userId: project.userId,
+    projectId: job.projectId,
+    jobId: job.id,
+    type: "WHISPER_TRANSCRIPTION",
+    provider: "openai",
+    model: input.success ? input.data.model : undefined,
+    transcribedSeconds: output.data.transcribedSeconds,
+  });
+}
+
+/**
+ * Roll up finished jobs whose notification never arrived (processor could not
+ * reach us, or we were restarting). Finds the newest job per target that is
+ * finished while its target still looks in progress, and syncs it.
+ */
+export async function syncUnsyncedJobs(now = new Date()): Promise<string[]> {
+  const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT j."id"
+      FROM "ProcessingJob" j
+      LEFT JOIN "Clip" c ON c."id" = j."clipId"
+      LEFT JOIN "Export" e ON e."id" = j."exportId"
+     WHERE j."status" IN ('SUCCEEDED', 'FAILED', 'CANCELED')
+       AND j."finishedAt" > ${since}
+       AND (
+            (j."type" = 'INGEST' AND c."status" = 'INGESTING')
+         OR (j."type" = 'TRANSCRIBE' AND c."status" = 'TRANSCRIBING')
+         OR (j."type" = 'NORMALIZE_CFR' AND j."status" <> 'SUCCEEDED'
+             AND c."status" = 'INGESTED' AND c."normalizedAssetId" IS NULL)
+         OR (j."type" IN ('EXPORT_FCPXML', 'EXPORT_EDL') AND e."status" IN ('PENDING', 'PROCESSING'))
+       )
+       AND NOT EXISTS (
+            SELECT 1 FROM "ProcessingJob" n
+             WHERE n."type" = j."type" AND n."id" <> j."id"
+               AND n."clipId" IS NOT DISTINCT FROM j."clipId"
+               AND n."exportId" IS NOT DISTINCT FROM j."exportId"
+               AND (n."status" IN ('PENDING', 'PROCESSING') OR n."createdAt" > j."createdAt")
+       )
+     ORDER BY j."finishedAt"`;
+  for (const { id } of rows) await syncJobOutcome(id);
+  return rows.map((r) => r.id);
 }
 
 async function quarantineClip(clipId: string, reason: string): Promise<void> {

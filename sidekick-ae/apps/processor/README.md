@@ -1,12 +1,65 @@
 # Sidekick AE processor
 
-Python side of the media pipeline. So far it holds the **FFmpeg layer**: the
-functions that inspect, conform and extract audio from uploaded footage, with
-the safety rules for running ffmpeg on files we did not make. The job runner
-that calls them (claim a job from Postgres, download from S3, call Whisper,
-send the webhook) is not built yet.
+Python side of the media pipeline: it runs the `INGEST`, `NORMALIZE_CFR` and
+`TRANSCRIBE` jobs that Next.js creates. Export jobs are not built yet; the
+processor fails them at once with a clear message.
 
 Needs `ffmpeg` and `ffprobe` 6.1 or newer on `PATH`, built with libx264.
+
+## Run it
+
+```bash
+cd apps/processor
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+# DATABASE_URL, S3_*, PROCESSOR_SERVICE_TOKEN, WEB_URL, WEBHOOK_SIGNING_*,
+# OPENAI_API_KEY: see ../../.env.example
+python -m uvicorn sidekick_processor.app:app --port 8000
+```
+
+One-time webhook key setup: generate a key, put the private half in the
+processor's environment and the public half in the database.
+
+```bash
+python - <<'PY'
+import base64, os
+from sidekick_processor.webhook_signing import load_private_key, public_key_b64url
+private = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+print("WEBHOOK_SIGNING_PRIVATE_KEY=" + private)
+print("publicKey for WebhookSigningKey:", public_key_b64url(load_private_key(private)))
+PY
+```
+
+```sql
+INSERT INTO "WebhookSigningKey" (id, kid, "publicKey", status, "notBefore")
+VALUES (gen_random_uuid(), '<WEBHOOK_SIGNING_KEY_ID>', '<publicKey>', 'CURRENT', now() AT TIME ZONE 'utc');
+```
+
+## How a job runs
+
+1. Next.js inserts a `PENDING` job and calls `POST /jobs/dispatch`. A poller
+   also picks up pending jobs every few seconds, so a missed call, a restart or
+   a retry still gets run. The claim is one atomic `UPDATE`, so a job runs once
+   however many times it is submitted.
+2. The worker downloads the source into a private temp directory, runs the
+   FFmpeg layer, and heartbeats while it works.
+3. The job's rows (probe fields, `MediaAsset`, `Transcript`) and its
+   `SUCCEEDED` status are written in one transaction.
+4. A signed webhook tells Next.js, which owns `Clip`/`Project` status. If the
+   webhook cannot be delivered, `POST /api/jobs/reconcile` rolls the job up.
+
+| What went wrong | What happens |
+| --- | --- |
+| Media breaks a safety limit or is hostile | Job `FAILED` with `{"quarantined": true}`; Next.js quarantines the clip |
+| Media is unreadable, missing, or has no video | Job `FAILED` with a plain message |
+| Storage or the transcription API is unreachable | Job goes back to `PENDING` and is retried after `30s x attempts`, up to `maxAttempts` |
+| Unexpected error | Retried the same way; the stored message never includes internals |
+| Bad API key | Job `FAILED` at once; details are in the processor log only |
+| Job passed its deadline or was canceled mid-run | Work stops at the next heartbeat and nothing is written |
+| Processor dies mid-job | Job stays `PROCESSING` until its deadline, then reconciliation fails it |
+
+Not handled yet: objects uploaded by a job whose final transaction then fails
+are left in the bucket (the cleanup worker is not built).
 
 ## Try it on your own footage
 
@@ -106,4 +159,8 @@ python -m pytest
 ```
 
 The tests build small real clips with ffmpeg (constant and variable rate,
-rotated, offset audio, hostile playlists) and run the real tools on them.
+rotated, offset audio, hostile playlists) and run the real tools on them. The
+worker tests also need Postgres (they create `sidekickae_processor_test` and
+apply the web app's migrations with `npx prisma migrate deploy`) and use an
+in-process mock of S3; they are skipped if Postgres is not reachable. The
+transcription API is replaced by a fake in tests.

@@ -5,15 +5,15 @@ a story edit in chat, and export a frame-accurate timeline to Final Cut Pro
 (FCPXML) and EDL.
 
 This directory currently holds the **schema and reliability foundation** and
-the **FFmpeg layer** of the media processor. The job runner, chat and UI are
-not built yet (see Status).
+the **media processor** (ingest, constant-rate conversion, transcription).
+Export, chat and UI are not built yet (see Status).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `apps/web` | Next.js app: API routes, Prisma schema and migrations, tests |
-| `apps/processor` | Python media processor: FFmpeg layer and webhook signer. See its README |
+| `apps/processor` | Python media processor: job runner, FFmpeg layer, webhook signer. See its README |
 | `docker-compose.yml` | Local Postgres, Redis and MinIO |
 
 ## Run it
@@ -52,7 +52,8 @@ pnpm typecheck
   safety limits the processor must enforce) are defined in
   `apps/web/src/lib/contracts.ts`.
 - **Stale jobs** are failed by `POST /api/jobs/reconcile` once `now > staleAfter`.
-  Call it from a cron with `RECONCILE_TOKEN`.
+  The same call rolls up finished jobs whose webhook never arrived. Call it
+  from a cron, every minute or so, with `RECONCILE_TOKEN`.
 
 ## Status
 
@@ -66,11 +67,12 @@ Built and tested:
 - Usage events with cost snapshots
 - FFmpeg layer: probe with constant/variable rate detection, constant-rate
   conversion, frame-aligned audio extraction and chunking, safety limits
+- Processor job runner: claim, heartbeat, retry, S3 transfer, Whisper calls,
+  signed webhooks, and roll-up of jobs whose webhook was lost
 
 Not built yet:
 
-- Processor job runner (claim jobs, S3 transfer, Whisper calls, webhooks) and
-  FCPXML/EDL generation
+- FCPXML/EDL generation
 - `POST /api/projects/:id/chat` (Claude rough-cut generation)
 - Cleanup worker that deletes expired objects from S3 and purges deleted projects
 - UI

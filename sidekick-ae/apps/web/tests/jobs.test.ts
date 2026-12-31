@@ -224,3 +224,65 @@ describe("syncJobOutcome", () => {
     expect((await prisma.clip.findUniqueOrThrow({ where: { id: clip.id } })).status).toBe("INGESTING");
   });
 });
+
+describe("lost webhooks", () => {
+  const transcribeJob = async (projectId: string, c: Awaited<ReturnType<typeof makeClip>>) =>
+    createJob({
+      type: "TRANSCRIBE",
+      projectId,
+      clipId: c.clip.id,
+      input: { ...ingestInput(c.clip.id, c.asset.id), model: "whisper-1" },
+    });
+  const output = { transcriptId: "0b0f7d0e-3d0a-4b61-9d57-4c1c8a1f2f10", segmentCount: 4, wordCount: 30, transcribedSeconds: 120 };
+
+  it("rolls up a finished job nobody was told about, and records Whisper usage once", async () => {
+    const { syncUnsyncedJobs } = await import("@/lib/jobs");
+    const project = await makeProject();
+    const c = await makeClip(project.id, { status: "TRANSCRIBING" });
+    const job = await transcribeJob(project.id, c);
+    await claimJob(job.id);
+    await completeJob(job.id, output);
+
+    expect(await syncUnsyncedJobs()).toEqual([job.id]);
+    expect((await prisma.clip.findUniqueOrThrow({ where: { id: c.clip.id } })).status).toBe("TRANSCRIBED");
+    expect(await syncUnsyncedJobs()).toEqual([]);
+    await syncJobOutcome(job.id); // late webhook after all
+
+    const usage = await prisma.usageEvent.findMany({ where: { jobId: job.id } });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ type: "WHISPER_TRANSCRIPTION", model: "whisper-1", userId: project.userId });
+    expect(usage[0].transcribedSeconds?.toNumber()).toBe(120);
+    expect(usage[0].estimatedCostUsdDecimal.toNumber()).toBe(0.012);
+  });
+
+  it("ignores an old failure while a retry of the same clip is still running", async () => {
+    const { syncUnsyncedJobs } = await import("@/lib/jobs");
+    const project = await makeProject();
+    const c = await makeClip(project.id, { status: "TRANSCRIBING" });
+    const first = await transcribeJob(project.id, c);
+    await claimJob(first.id);
+    await failJob(first.id, "network");
+    await transcribeJob(project.id, c); // retry, still pending
+
+    expect(await syncUnsyncedJobs()).toEqual([]);
+    expect((await prisma.clip.findUniqueOrThrow({ where: { id: c.clip.id } })).status).toBe("TRANSCRIBING");
+  });
+
+  it("marks a clip failed when its conversion failed unnoticed, without restarting it", async () => {
+    const { syncUnsyncedJobs } = await import("@/lib/jobs");
+    const project = await makeProject();
+    const c = await makeClip(project.id, { status: "INGESTING", isVfr: true });
+    const ingest = await createJob({ type: "INGEST", projectId: project.id, clipId: c.clip.id, input: ingestInput(c.clip.id, c.asset.id) });
+    await claimJob(ingest.id);
+    await completeJob(ingest.id, {});
+    await syncJobOutcome(ingest.id);
+    const normalize = await prisma.processingJob.findFirstOrThrow({ where: { clipId: c.clip.id, type: "NORMALIZE_CFR" } });
+    await claimJob(normalize.id);
+    await failJob(normalize.id, "encoder failed");
+
+    expect(await syncUnsyncedJobs()).toEqual([normalize.id]);
+    expect((await prisma.clip.findUniqueOrThrow({ where: { id: c.clip.id } })).status).toBe("ERROR");
+    await syncJobOutcome(ingest.id); // duplicate ingest notification
+    expect(await prisma.processingJob.count({ where: { clipId: c.clip.id, type: "NORMALIZE_CFR" } })).toBe(1);
+  });
+});
