@@ -6,7 +6,9 @@ import { prisma } from "./prisma";
  *
  * Only OpenAI's published whisper-1 rate is built in. Claude prices differ per
  * model and change over time, so they are supplied via USAGE_PRICING_JSON, e.g.
- *   {"claude-sonnet-5-6": {"inputPerMTokUsd": 3, "outputPerMTokUsd": 15}}
+ *   {"claude-opus-5-6": {"inputPerMTokUsd": 4, "outputPerMTokUsd": 20}}
+ * Cached input tokens are billed at other rates; they are counted in
+ * inputTokens and broken out in metadata, so the estimate is an upper bound.
  * A model with no entry is recorded with cost 0 and metadata.priced = false,
  * never with a guessed price.
  */
@@ -63,9 +65,9 @@ export function estimateCostUsd(
   return { costUsd: cost.toDecimalPlaces(6), priced: true };
 }
 
-export async function recordUsage(input: UsageInput) {
+export async function recordUsage(input: UsageInput, db: Prisma.TransactionClient | typeof prisma = prisma) {
   const { costUsd, priced } = estimateCostUsd(input);
-  return prisma.usageEvent.create({
+  return db.usageEvent.create({
     data: {
       userId: input.userId,
       projectId: input.projectId,

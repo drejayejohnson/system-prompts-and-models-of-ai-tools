@@ -4,9 +4,10 @@ AI assistant editor for interview footage: upload A-roll, transcribe it, ask for
 a story edit in chat, and export a frame-accurate timeline to Final Cut Pro
 (FCPXML) and EDL.
 
-This directory currently holds the **schema and reliability foundation** and
-the **media processor** (ingest, constant-rate conversion, transcription).
-Export, chat and UI are not built yet (see Status).
+This directory currently holds the **schema and reliability foundation**, the
+**media processor** (ingest, constant-rate conversion, transcription) and the
+**chat route** that turns a conversation into rough cuts. Export and UI are not
+built yet (see Status).
 
 ## Layout
 
@@ -55,6 +56,35 @@ pnpm typecheck
   The same call rolls up finished jobs whose webhook never arrived. Call it
   from a cron, every minute or so, with `RECONCILE_TOKEN`.
 
+## Chat and rough cuts
+
+`POST /api/projects/:id/chat` with `{"message": "..."}` sends one message to
+the assistant and answers when the reply is ready (`201`): the assistant's
+message and, if it made one, the new rough cut, which becomes the project's
+active cut. `GET` on the same path returns the conversation.
+
+- The model (Claude, `ROUGHCUT_MODEL`, default `claude-opus-5-6`) sees the
+  project's transcribed A-roll as numbered segments and answers in a fixed JSON
+  format: a reply, and optionally a cut as runs of segments. It never handles
+  frames or ids. `apps/web/src/lib/chat.ts` turns its choices into frame ranges
+  from the stored transcript and validates them before saving.
+- Cuts are at transcript-segment boundaries (roughly sentences), not inside a
+  segment.
+- A follow-up message gets the conversation so far and the current cut, and
+  produces a new version; earlier versions are kept.
+- A cut that does not match the footage is sent back to the model once for
+  correction; if it is still wrong, the request fails and nothing is saved.
+- Each turn is a `GENERATE_ROUGHCUT` job run inside the request, so a project
+  has one turn in flight at a time (`409` otherwise) and a turn that outlives
+  its 5-minute deadline saves nothing.
+- Token use is recorded per turn as a `CLAUDE_ROUGHCUT` usage event, including
+  failed turns.
+
+Credentials for local development: `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+A deployed server needs `ANTHROPIC_API_KEY`. The default model requires 30-day
+data retention on the Anthropic account; an account with zero data retention
+should set `ROUGHCUT_MODEL=claude-opus-5-5`.
+
 ## Status
 
 Built and tested:
@@ -69,10 +99,11 @@ Built and tested:
   conversion, frame-aligned audio extraction and chunking, safety limits
 - Processor job runner: claim, heartbeat, retry, S3 transfer, Whisper calls,
   signed webhooks, and roll-up of jobs whose webhook was lost
+- Chat route: Claude rough-cut generation with structured output, correction
+  of invalid cuts, versioning and usage recording
 
 Not built yet:
 
 - FCPXML/EDL generation
-- `POST /api/projects/:id/chat` (Claude rough-cut generation)
 - Cleanup worker that deletes expired objects from S3 and purges deleted projects
 - UI

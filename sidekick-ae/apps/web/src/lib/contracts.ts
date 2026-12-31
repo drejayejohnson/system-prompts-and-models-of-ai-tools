@@ -85,8 +85,9 @@ export const generateRoughCutInputSchema = z.object({
   userMessageId: uuid,
 });
 export const generateRoughCutOutputSchema = z.object({
-  roughCutId: uuid,
-  segmentCount: z.number().int().positive(),
+  // Null when the turn was answered without making a new cut.
+  roughCutId: uuid.nullable(),
+  segmentCount: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
 });

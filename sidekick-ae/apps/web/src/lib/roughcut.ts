@@ -88,15 +88,14 @@ export async function validateRoughCutProposal(projectId: string, raw: unknown):
 
 /**
  * Persist a validated cut as the next version and make it the project's active
- * cut. Version numbers are allocated under a per-project row lock.
+ * cut. Version numbers are allocated under a per-project row lock. Pass `db`
+ * to make it part of a transaction the caller already has open.
  */
-export async function saveRoughCut(args: {
-  projectId: string;
-  prompt: string;
-  rationale: string;
-  segments: ValidatedSegment[];
-}) {
-  return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+export async function saveRoughCut(
+  args: { projectId: string; prompt: string; rationale: string; segments: ValidatedSegment[] },
+  db?: Prisma.TransactionClient
+) {
+  const run = async (tx: Prisma.TransactionClient) => {
     await tx.$queryRaw`SELECT 1 FROM "Project" WHERE "id" = ${args.projectId}::uuid FOR UPDATE`;
     const latest = await tx.roughCut.aggregate({ where: { projectId: args.projectId }, _max: { version: true } });
     const roughCut = await tx.roughCut.create({
@@ -112,5 +111,6 @@ export async function saveRoughCut(args: {
     });
     await tx.project.update({ where: { id: args.projectId }, data: { activeRoughCutId: roughCut.id } });
     return roughCut;
-  });
+  };
+  return db ? run(db) : prisma.$transaction(run);
 }
